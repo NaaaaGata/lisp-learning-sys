@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.DS_Store
+*.erofs
+.cache/
+public/images/*.img
+public/images/*.erofs
+public/images/ready.json

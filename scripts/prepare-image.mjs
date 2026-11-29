@@ -1,0 +1,13 @@
+import {createKernel,fetchDistro,directBackend,createImageFromKwsparse,bundledBoot,loadKernelModule,openDisk,nodeFs} from 'unkernel/node';
+import {readFile,copyFile,access,writeFile,mkdir,rename,rm} from 'node:fs/promises';
+import {createWriteStream,constants} from 'node:fs';import {resolve} from 'node:path';import {pipeline} from 'node:stream/promises';import {Readable} from 'node:stream';import {createHash} from 'node:crypto';
+process.env.UNKERNEL_CACHE_DIR ||= resolve('.cache/unkernel');
+const dir='.cache/classroom-install',installer=dir+'/racket-9.3.sh',image='public/images/classroom-data.img';
+for(const p of [image,'public/images/ready.json']){try{await access(p);throw Error(`${p} already exists; move it aside before rebuilding`)}catch(e){if(e.code!=='ENOENT')throw e}}
+await mkdir(dir,{recursive:true});await mkdir('public/images',{recursive:true});
+const url='https://mirror.racket-lang.org/installers/9.3/racket-9.3-aarch64-linux-buster-cs.sh',expected='26e4d1c3bf8954c4413fb6737af5d211d44c1e158e34e4c90e0af1cde6353c9a';
+console.log('Downloading Racket 9.3...');const response=await fetch(url);if(!response.ok)throw Error(`Download failed: ${response.status}`);await pipeline(Readable.fromWeb(response.body),createWriteStream(installer+'.tmp'));const hash=createHash('sha256').update(await readFile(installer+'.tmp')).digest('hex');if(hash!==expected){await rm(installer+'.tmp');throw Error('Racket checksum mismatch')}await rename(installer+'.tmp',installer);
+const distro=await fetchDistro('debian');await copyFile(distro,'public/images/debian.erofs',constants.COPYFILE_EXCL);
+const module=await loadKernelModule(await readFile(new URL(import.meta.resolve('unkernel/unkernel.wasm'))));const template=bundledBoot(module).datadisk;if(!template)throw Error('No data disk template');await createImageFromKwsparse(image,template);
+const vm=await createKernel({distro:'public/images/debian.erofs',disks:[await openDisk(image)],net:directBackend(),mounts:{'/mnt/setup':{fs:nodeFs(dir),readOnly:true}}});
+try{console.log('Installing Emacs and Racket in guest...');const cmd='export DEBIAN_FRONTEND=noninteractive; apt-get update && apt-get install -y --no-install-recommends emacs-nox && sh /mnt/setup/racket-9.3.sh --in-place --dest /opt/racket-9.3 --create-links /usr/local && emacs --version | head -1 && /usr/local/bin/racket --version';const p=await vm.spawn('/bin/sh',['-c',cmd],{user:'root'});const pipe=p.output.pipeTo(new WritableStream({write:b=>process.stdout.write(b)}));const end=await p.ended;await pipe;if(end.code!==0)throw Error('Install failed');await vm.sync();await writeFile('public/images/ready.json',JSON.stringify({format:1,distro:'debian.erofs',disk:'classroom-data.img'}))}finally{vm.stop()}

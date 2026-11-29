@@ -1,0 +1,23 @@
+{
+  "name": "lisp-classroom",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "node --test tests/*.test.js",
+    "prepare:image": "node scripts/prepare-image.mjs",
+    "test:peer": "node tests/browser-peer.mjs"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^5.5.0",
+    "unkernel": "0.2.0-261128-df6d726"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.1",
+    "vite": "^7.2.2"
+  }
+}

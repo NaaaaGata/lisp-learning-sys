@@ -1,0 +1,16 @@
+// Manual signalling: exchange the invitation and answer over a trusted channel.
+// The invite carries the DTLS fingerprint and a 256-bit bearer secret.
+import {validId} from './store.js';
+const rtcConfig={iceServers:[{urls:'stun:stun.l.google.com:19302'}]};
+function token(){return Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('')}
+function parse(s){if(typeof s!=='string'||s.length>100000)throw Error('Invalid signalling data');const o=JSON.parse(s);if(!o||o.v!==1)throw Error('Invalid signalling data');return o}
+async function gather(pc){if(pc.iceGatheringState==='complete')return;await new Promise((resolve,reject)=>{const timer=setTimeout(()=>{pc.removeEventListener('icegatheringstatechange',done);reject(Error('ICE gathering timed out'))},15000);function done(){if(pc.iceGatheringState==='complete'){clearTimeout(timer);pc.removeEventListener('icegatheringstatechange',done);resolve()}}pc.addEventListener('icegatheringstatechange',done)})}
+export async function makeInvitation(id,onRequest,onStatus=()=>{}){
+ if(!validId(id))throw Error('Invalid participant ID');const secret=token(),pc=new RTCPeerConnection(rtcConfig),ch=pc.createDataChannel('classroom',{ordered:true});let authenticated=false;
+ pc.onconnectionstatechange=()=>onStatus(pc.connectionState);ch.onmessage=async e=>{let m;try{if(typeof e.data!=='string'||e.data.length>1500000)throw Error('Invalid message');m=JSON.parse(e.data);if(!authenticated){if(m?.type!=='hello'||m.secret!==secret){ch.close();return}authenticated=true;ch.send(JSON.stringify({type:'authenticated',id}));return}const result=await onRequest(id,m);if(ch.readyState==='open')ch.send(JSON.stringify({type:'response',requestId:m.requestId,result}));}catch(err){if(ch.readyState==='open')ch.send(JSON.stringify({type:'error',requestId:m?.requestId,message:String(err.message)}))}};
+ await pc.setLocalDescription(await pc.createOffer());await gather(pc);
+ return {invitation:JSON.stringify({v:1,id,secret,offer:pc.localDescription}),accept:async answer=>{const a=parse(answer);if(a.answer?.type!=='answer')throw Error('Invalid answer');await pc.setRemoteDescription(a.answer)},close:()=>pc.close()};
+}
+export async function acceptInvitation(invitation,onMessage,onStatus=()=>{}){
+ const invite=parse(invitation);if(!validId(invite.id)||!/^[a-f0-9]{64}$/.test(invite.secret)||invite.offer?.type!=='offer')throw Error('Invalid invitation');const pc=new RTCPeerConnection(rtcConfig);let ch,authenticated=false;pc.onconnectionstatechange=()=>onStatus(pc.connectionState);pc.ondatachannel=e=>{ch=e.channel;ch.onopen=()=>ch.send(JSON.stringify({type:'hello',secret:invite.secret}));ch.onmessage=e=>{if(typeof e.data!=='string'||e.data.length>1500000){ch.close();return}let msg;try{msg=JSON.parse(e.data)}catch{ch.close();return}if(!authenticated){if(msg?.type!=='authenticated'||msg.id!==invite.id){ch.close();return}authenticated=true}onMessage(msg)}};await pc.setRemoteDescription(invite.offer);await pc.setLocalDescription(await pc.createAnswer());await gather(pc);return {id:invite.id,answer:JSON.stringify({v:1,answer:pc.localDescription}),send:msg=>{if(!authenticated||ch?.readyState!=='open')throw Error('Not connected');ch.send(JSON.stringify(msg))},close:()=>pc.close()};
+}
